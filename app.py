@@ -12,190 +12,158 @@ import os
 app = Flask(__name__)
 CORS(app)
 
-# MongoDB Connection
 MONGO_URI = "mongodb://localhost:27017/"
 client = MongoClient(MONGO_URI)
-db = client["meu_banco"]
-colecao = db["meus_dados"]
+db = client["cbmpe_db"] 
+colecao = db["ocorrencias"] 
 
 @dataclass
-class Vitima:
-    etnia: str
+class Solicitante:
+    sexo: str 
     idade: int
 
 @dataclass
-class Caso:
-    data_do_caso: str
-    tipo_do_caso: str
-    localizacao: str
-    vitima: Vitima
+class Ocorrencia:
+    data_ocorrencia: str
+    tipo_ocorrencia: str
+    bairro: str 
+    prioridade: str 
+    solicitante: Solicitante
 
     def to_dict(self):
         return {
-            "data_do_caso": self.data_do_caso,
-            "tipo_do_caso": self.tipo_do_caso,
-            "localizacao": self.localizacao,
-            "vitima": asdict(self.vitima)
+            "data_ocorrencia": self.data_ocorrencia,
+            "tipo_ocorrencia": self.tipo_ocorrencia,
+            "bairro": self.bairro,
+            "prioridade": self.prioridade,
+            "solicitante": asdict(self.solicitante)
         }
 
-def validar_caso_json(data):
+def validar_json(data):
     try:
-        vitima = data["vitima"]
-        assert isinstance(vitima, dict)
-        assert all(k in vitima for k in ("etnia", "idade"))
-        datetime.fromisoformat(data["data_do_caso"])
-        assert isinstance(data["tipo_do_caso"], str)
-        assert isinstance(data["localizacao"], str)
+        sol = data["solicitante"]
+        assert isinstance(sol, dict)
+        assert all(k in sol for k in ("sexo", "idade"))
+        datetime.fromisoformat(data["data_ocorrencia"])
+        assert isinstance(data["tipo_ocorrencia"], str)
+        assert isinstance(data["bairro"], str)
     except:
         return False
     return True
 
-def gerar_dados_aleatorios(n=20):
-    tipos_casos = ["Furto", "Assalto", "Violência doméstica", "Tráfico"]
-    locais = ["Centro", "Bairro A", "Bairro B", "Zona Rural"]
-    etnias = ["Branca", "Preta", "Parda", "Indígena", "Amarela"]
-    casos = []
+def gerar_dados_aleatorios(n=50):
+    # Tipos de chamados comuns ao CBMPE
+    tipos = ["Incêndio em Edificação", "Colisão Veicular", "Resgate de Animal", "Vazamento de Gás", "Atendimento Pré-Hospitalar", "Afogamento"]
+    bairros = ["Boa Viagem", "Casa Amarela", "Recife Antigo", "Santo Amaro", "Várzea", "Pina", "Olinda (Centro)"]
+    sexos = ["M", "F"]
+    prioridades = ["Baixa", "Média", "Alta"]
+    
+    lista_ocorrencias = []
     base_date = datetime.now()
+    
     for i in range(n):
-        data_caso = (base_date - timedelta(days=random.randint(0, 365))).date().isoformat()
-        caso = Caso(
-            data_do_caso=data_caso,
-            tipo_do_caso=random.choice(tipos_casos),
-            localizacao=random.choice(locais),
-            vitima=Vitima(
-                etnia=random.choice(etnias),
-                idade=random.randint(1, 90)
+        _bairro = random.choice(bairros)
+        _tipo = random.choice(tipos)
+        
+        if _bairro in ["Boa Viagem", "Pina"] and random.random() > 0.7:
+             _tipo = "Afogamento"
+        
+        data_oc = (base_date - timedelta(days=random.randint(0, 365))).date().isoformat()
+        
+        oc = Ocorrencia(
+            data_ocorrencia=data_oc,
+            tipo_ocorrencia=_tipo,
+            bairro=_bairro,
+            prioridade=random.choice(prioridades),
+            solicitante=Solicitante(
+                sexo=random.choice(sexos),
+                idade=random.randint(18, 90)
             )
         )
-        casos.append(caso.to_dict())
-    return casos
+        lista_ocorrencias.append(oc.to_dict())
+    return lista_ocorrencias
 
-@app.route('/api/casos', methods=['GET'])
-def listar_casos():
-    documentos = list(colecao.find({}, {"_id": 0}))
-    return jsonify(documentos), 200
+@app.route('/api/ocorrencias', methods=['GET'])
+def listar_ocorrencias():
+    docs = list(colecao.find({}, {"_id": 0}))
+    return jsonify(docs), 200
 
-@app.route('/api/casos', methods=['POST'])
-def criar_caso():
+@app.route('/api/ocorrencias', methods=['POST'])
+def criar_ocorrencia():
     data = request.get_json()
-    if not data or not validar_caso_json(data):
+    if not data or not validar_json(data):
         abort(400, "JSON inválido ou campos faltando.")
     colecao.insert_one(data)
-    return jsonify({"message": "Caso criado com sucesso"}), 201
+    return jsonify({"message": "Ocorrência registrada com sucesso"}), 201
 
-@app.route('/api/casos/<string:data_caso>', methods=['GET'])
-def buscar_caso(data_caso):
-    caso = colecao.find_one({"data_do_caso": data_caso}, {"_id": 0})
-    if not caso:
-        abort(404, "Caso não encontrado.")
-    return jsonify(caso), 200
 
-@app.route('/api/casos/<string:data_caso>', methods=['DELETE'])
-def deletar_caso(data_caso):
-    resultado = colecao.delete_one({"data_do_caso": data_caso})
-    if resultado.deleted_count == 0:
-        abort(404, "Caso não encontrado.")
-    return jsonify({"message": "Caso deletado"}), 200
-
-@app.route('/api/associacoes', methods=['GET'])
-def associacoes():
-    documentos = list(colecao.find({}, {"_id": 0}))
-    if not documentos:
-        return jsonify({"message": "Sem dados na coleção"}), 400
+@app.route('/api/dados_treino', methods=['GET'])
+def dados_para_treino():
+    docs = list(colecao.find({}, {"_id": 0}))
     lista = []
-    for d in documentos:
-        vitima = d.get("vitima", {})
+    for d in docs:
+        sol = d.get("solicitante", {})
         lista.append({
-            "idade": vitima.get("idade"),
-            "etnia": vitima.get("etnia"),
-            "localizacao": d.get("localizacao"),
-            "tipo_do_caso": d.get("tipo_do_caso")
+            "idade": sol.get("idade"),
+            "sexo": sol.get("sexo"),
+            "bairro": d.get("bairro"),
+            "tipo_ocorrencia": d.get("tipo_ocorrencia") 
         })
-    df = pd.DataFrame(lista).dropna()
-    try:
-        X = df[["idade", "etnia", "localizacao"]]
-        # Placeholder para análise futura
-        return jsonify({"message": "Endpoint pronto para implementar análise"}), 200
-    except Exception as e:
-        return jsonify({"error": f"Erro ao processar modelo: {str(e)}"}), 500
+    return jsonify(lista), 200
 
 def carregar_modelo():
-    # Carrega pipeline + label encoder salvos
-    if not os.path.exists("model.pkl"):
-        raise FileNotFoundError("Arquivo model.pkl não encontrado. Treine o modelo antes de iniciar o backend.")
-
-    with open("model.pkl", "rb") as f:
+    if not os.path.exists("model_cbmpe.pkl"):
+        raise FileNotFoundError("Modelo não encontrado. Rode o script de treinamento primeiro.")
+    with open("model_cbmpe.pkl", "rb") as f:
         data = pickle.load(f)
-        modelo = data["pipeline"]
-        label_encoder = data["label_encoder"]
-    return modelo, label_encoder
+    return data["pipeline"], data["label_encoder"]
 
-# Endpoint para predição
-@app.route('/api/predizer', methods=['POST'])
-def predizer():
+@app.route('/api/predizer_tipo', methods=['POST'])
+def predizer_tipo():
     try:
-        modelo, label_encoder = carregar_modelo()
-    except FileNotFoundError as e:
-        return jsonify({"erro": str(e)}), 500
-    dados = request.get_json()
-    if not dados or not all(k in dados for k in ("idade", "etnia", "localizacao")):
-        return jsonify({"erro": "JSON inválido. Esperado: idade, etnia, localizacao"}), 400
-    try:
-        df = pd.DataFrame([dados])
-        y_prob = modelo.predict_proba(df)[0]
+        modelo, le = carregar_modelo()
+   
+        dados = request.get_json()
+        
+        input_data = {
+            "idade": [dados.get("idade")],      
+            "sexo": [dados.get("sexo")],
+            "bairro": [dados.get("bairro")]
+        }
+        
+        df = pd.DataFrame(input_data)
+        
         y_pred_encoded = modelo.predict(df)[0]
-        y_pred = label_encoder.inverse_transform([y_pred_encoded])[0]
-        classes = label_encoder.classes_
-        resultado = {
-          "classe_predita": y_pred,
-           "probabilidades": {classe: float(prob) for classe, prob in zip(classes, y_prob)}
-        }
-        return jsonify(resultado), 200
+        y_pred = le.inverse_transform([y_pred_encoded])[0]
+        
+        y_prob = modelo.predict_proba(df)[0]
+        classes = le.classes_
+        
+        probs = {cls: float(p) for cls, p in zip(classes, y_prob)}
+        
+        return jsonify({
+            "tipo_predito": y_pred,
+            "probabilidades": probs
+        }), 200
+
     except Exception as e:
-        return jsonify({"erro": f"Erro ao fazer predição: {str(e)}"}), 500
-
-# Novo endpoint para pegar coeficientes (feature importances)
-@app.route('/api/modelo/coeficientes', methods=['GET'])
-def coeficientes_modelo():
-    try:
-        modelo, _ = carregar_modelo()  # <-- carregue o modelo aqui!
-        preprocessor = modelo.named_steps['preprocessor']
-        classifier = modelo.named_steps['classifier']
-
-        cat_encoder = preprocessor.named_transformers_['cat']
-        cat_features = cat_encoder.get_feature_names_out(preprocessor.transformers_[0][2])
-        numeric_features = preprocessor.transformers_[1][2]
-        all_features = list(cat_features) + list(numeric_features)
-
-        importancias = classifier.feature_importances_
-
-        features_importances = {
-            feature: float(importance)
-            for feature, importance in zip(all_features, importancias)
-        }
-
-        print("Features importances a serem enviadas:", features_importances)
-        return jsonify(features_importances), 200
-    except Exception as e:
-        print("ERRO:", str(e))
-        return jsonify({"error": str(e)}), 500
+        print("ERRO NO BACKEND:", str(e))
+        import traceback
+        traceback.print_exc() 
+        return jsonify({"erro": str(e)}), 500
+    
     
 @app.route('/api/opcoes', methods=['GET'])
 def opcoes():
-    etnias = colecao.distinct("vitima.etnia")
-    locais = colecao.distinct("localizacao")
-    return jsonify({
-        "etnias": etnias,
-        "locais": locais
-    })
+    bairros = colecao.distinct("bairro")
+    tipos = colecao.distinct("tipo_ocorrencia")
+    return jsonify({"bairros": bairros, "tipos": tipos})
 
 if __name__ == "__main__":
     if colecao.count_documents({}) == 0:
-        print("Coleção vazia, inserindo dados aleatórios iniciais...")
-        dados_iniciais = gerar_dados_aleatorios(20)
-        colecao.insert_many(dados_iniciais)
-        print("Dados inseridos com sucesso.")
-    else:
-        print("Coleção já possui dados. Nenhuma inserção inicial foi feita.")
-
-    app.run(debug=True)
+        print("Gerando ocorrências simuladas do CBMPE...")
+        dados = gerar_dados_aleatorios(100)
+        colecao.insert_many(dados)
+        print(f"{len(dados)} ocorrências inseridas.")
+    
+    app.run(debug=True, port=5000)
